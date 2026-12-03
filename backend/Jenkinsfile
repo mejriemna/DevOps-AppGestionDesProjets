@@ -1,6 +1,11 @@
 pipeline {
     agent any
 
+    environment {
+        DOCKERHUB_USER = 'mejriemna'
+        IMAGE = "${DOCKERHUB_USER}/backend-app:latest"
+    }
+
     stages {
         stage('Checkout') {
             steps {
@@ -8,11 +13,72 @@ pipeline {
                     url: 'https://github.com/mejriemna/DevOps-AppGestionDesProjets.git'
             }
         }
-        stage('Compile') {
+
+        stage('Build & Test Maven') {
             steps {
                 dir('backend') {
-                    sh 'mvn compile'
+                    sh 'mvn clean package -DskipTests'
                 }
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                dir('backend') {
+                    sh 'docker build -t backend-app:latest .'
+                }
+            }
+        }
+
+        stage('Docker Push') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
+                                                  usernameVariable: 'DOCKER_USER',
+                                                  passwordVariable: 'DOCKER_PASS')]) {
+                    sh 'echo $DOCKER_PASS | docker login -u $DOCKER_USER --password-stdin'
+                    sh 'docker tag backend-app:latest $IMAGE'
+                    sh 'docker push $IMAGE'
+                }
+            }
+        }
+
+        stage('Deploiement MySQL') {
+            steps {
+                sh 'docker network create app-network || true'
+                sh '''
+                    docker start mysql 2>/dev/null || docker run -d --name mysql \
+                        --network app-network \
+                        -e MYSQL_ROOT_PASSWORD=root \
+                        -e MYSQL_DATABASE=test_db \
+                        -v mysql-data:/var/lib/mysql \
+                        mysql:8.0
+                '''
+                sh 'until docker exec mysql mysqladmin ping -uroot -proot --silent; do sleep 3; done'
+            }
+        }
+
+        stage('Deploiement backend-app') {
+            steps {
+                sh 'docker stop backend-app || true'
+                sh 'docker rm backend-app || true'
+                sh 'docker pull $IMAGE'
+                sh '''
+                    docker run -d --name backend-app \
+                        --network app-network \
+                        -p 8089:8080 \
+                        -e SPRING_DATASOURCE_URL="jdbc:mysql://mysql:3306/test_db?createDatabaseIfNotExist=true" \
+                        -e SPRING_DATASOURCE_USERNAME=root \
+                        -e SPRING_DATASOURCE_PASSWORD=root \
+                        $IMAGE
+                '''
+            }
+        }
+
+        stage('Verification avec logs') {
+            steps {
+                sh 'sleep 25'
+                sh 'docker ps'
+                sh 'docker logs backend-app'
             }
         }
     }
