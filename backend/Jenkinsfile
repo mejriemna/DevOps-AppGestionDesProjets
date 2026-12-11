@@ -2,8 +2,8 @@ pipeline {
     agent any
 
     environment {
-        DOCKERHUB_USER = 'mejriemna'
-        IMAGE = "${DOCKERHUB_USER}/backend-app:latest"
+        BACKEND_IMAGE  = 'mejriemna/devops-app:1.0.0'
+        FRONTEND_IMAGE = 'mejriemna/devops-front:1.0.0'
     }
 
     stages {
@@ -22,63 +22,32 @@ pipeline {
             }
         }
 
-        stage('Docker Build') {
+        stage('Build Image') {
             steps {
                 dir('backend') {
-                    sh 'docker build -t backend-app:latest .'
+                    sh 'docker build -t $BACKEND_IMAGE .'
+                }
+                dir('frontend') {
+                    sh 'docker build -t $FRONTEND_IMAGE .'
                 }
             }
         }
 
-        stage('Docker Push') {
+        stage('Push DockerHub') {
             steps {
                 withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
                                                   usernameVariable: 'DOCKER_USER',
                                                   passwordVariable: 'DOCKER_PASS')]) {
                     sh 'echo $DOCKER_PASS | docker login -u $DOCKER_USER --password-stdin'
-                    sh 'docker tag backend-app:latest $IMAGE'
-                    sh 'docker push $IMAGE'
+                    sh 'docker push $BACKEND_IMAGE'
+                    sh 'docker push $FRONTEND_IMAGE'
                 }
             }
         }
 
-        stage('Deploiement MySQL') {
+        stage('Deploy with Compose') {
             steps {
-                sh 'docker network create app-network || true'
-                sh '''
-                    docker start mysql 2>/dev/null || docker run -d --name mysql \
-                        --network app-network \
-                        -e MYSQL_ROOT_PASSWORD=root \
-                        -e MYSQL_DATABASE=test_db \
-                        -v mysql-data:/var/lib/mysql \
-                        mysql:8.0
-                '''
-                sh 'until docker exec mysql mysqladmin ping -uroot -proot --silent; do sleep 3; done'
-            }
-        }
-
-        stage('Deploiement backend-app') {
-            steps {
-                sh 'docker stop backend-app || true'
-                sh 'docker rm backend-app || true'
-                sh 'docker pull $IMAGE'
-                sh '''
-                    docker run -d --name backend-app \
-                        --network app-network \
-                        -p 8089:8080 \
-                        -e SPRING_DATASOURCE_URL="jdbc:mysql://mysql:3306/test_db?createDatabaseIfNotExist=true" \
-                        -e SPRING_DATASOURCE_USERNAME=root \
-                        -e SPRING_DATASOURCE_PASSWORD=root \
-                        $IMAGE
-                '''
-            }
-        }
-
-        stage('Verification avec logs') {
-            steps {
-                sh 'sleep 25'
-                sh 'docker ps'
-                sh 'docker logs backend-app'
+                sh 'docker compose up -d'
             }
         }
     }
